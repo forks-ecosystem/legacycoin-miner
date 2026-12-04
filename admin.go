@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -178,6 +179,21 @@ func rpcEnv(key, def string) string {
 	return def
 }
 
+// rpcAuth возвращает пару user/pass для узла: сначала datadir .cookie
+// (формат "__cookie__:salt:pass"), затем переменные окружения со значениями
+// по умолчанию coin/coin как переходный fallback.
+func rpcAuth() (string, string) {
+	if dir := rpcEnv("LEGACYCOIN_DATADIR", "/home/coin/.legacycoin"); dir != "" {
+		if b, err := os.ReadFile(filepath.Join(dir, ".cookie")); err == nil {
+			line := strings.TrimSpace(string(b))
+			if i := strings.Index(line, ":"); i > 0 && len(line) > i+1 {
+				return line[:i], line[i+1:]
+			}
+		}
+	}
+	return rpcEnv("LEGACYCOIN_RPC_USER", "coin"), rpcEnv("LEGACYCOIN_RPC_PASS", "coin")
+}
+
 func rpcCall(method string, params []interface{}) (json.RawMessage, error) {
 	return rpcCallWallet(method, params, "")
 }
@@ -200,7 +216,11 @@ func rpcCallWallet(method string, params []interface{}, wallet string) (json.Raw
 	if wallet != "" {
 		req.Header.Set("X-LegacyCoin-Wallet", wallet)
 	}
-	req.SetBasicAuth(rpcEnv("LEGACYCOIN_RPC_USER", "coin"), rpcEnv("LEGACYCOIN_RPC_PASS", "coin"))
+	// Узел с 2026-11-12 работает cookie-only: статические rpcuser/rpcpassword
+	// отклоняются (401). Приоритет — datadir .cookie, статические креды
+	// остаются переходным fallback для узла со conf-авторизацией.
+	user, pass := rpcAuth()
+	req.SetBasicAuth(user, pass)
 
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
